@@ -1,107 +1,216 @@
-//for batch compiling
+// ============================================================================
+// objectstesla.fx - 磁暴电击特效（独立非 PBR、纯自发光、双 Pass 实体+外扩电弧线框）
+// ============================================================================
 
-// #define FORBID_CLIPPING_CONSTANT //只有强制开 ALPHA TEST 的可以开
-//  #define USE_SPECIAL_PBR_W3X_CONSTANT
-// #define REPLACE_DEFAULT_TECHNIQUE //only for objects terrain
-// #define COMPILE_SOFTSKIN_VS //USUALLY OFF
-// 上面的最好别乱动 dont change any above 
+#include "VFX_OBJECTS_COMMON.FXH"
 
-// #define FORBID_FACTION_COLOR //中立单位要禁止阵营色 generic on
-// #define DYNAMIC_CLOUD_REF //允许动态云背景反射。对金属和玻璃质感很重要 仅玩家
-// #define ALLOW_STEALTH //允许隐身时有特殊的全息投影特效, player object only ! 建筑和中立都关
-// #define RENDER_BACKFACE //only for tengu, objectsjapan
-#define FORBID_SHADOW_ALPHATEST
-
-
-// #define OPACITY_OVERRIDE_CLIP  //仅玩家的OBJECT开? NO JUST TURN OFF ALL
-// #define OPACITY_OVERRIDE_OUTPUT //玩家的OBJECT和BUILDING 开
-// #define ALLOW_CLIP_TEXTURE_ALPHA //允许贴图alpha镂空。on for all
-// #define FORCE_ENABLE_ALPHA_CLIP_BEFORE_RETURN //应该都关
-// #define KEEP_ALPHA_TEXTURE_SAMPLER_SAME  //仅建筑
-//  #define DAMAGE_BURNRED  //烧红效果看情况吧
-// #define SHADOW_DITHER //just like terrain
-
-
-//下面三个互相冲突的（顶点ALPHA功能）功能只能选一个
-// #define ALLOW_CLIP_VERTEX_ALPHA //允许骨骼透明度隐藏零件。building不要。objects ? 
-// #define IS_BUILDNG //仅building要。这是损伤破洞功能。与上下两者冲突 不可同时用
-// #define IS_NANO_BUILDUP  //启用帝国建筑的建造动画。 与上两者冲突 不可同时用
-
-
-
-
-#define SUPPORT_TESLA
-
-/*
-texture FractalNormalMap 
-<string UIWidget = "None"; string SasBindAddress = "WW3D.FXDistortionFractal";>; //256 size
-sampler2D FractalNormalMapSampler 
-<string Texture = "FractalNormalMap";  string SasBindAddress = "WW3D.FXDistortionFractal";> = sampler_state
+// ----------------------------------------------------------------------------
+// 顶点与像素结构（均不输出法线至 PS；VS_Wire 仅在 VS 内部用法线做外扩抖动）
+// ----------------------------------------------------------------------------
+struct VS_Tesla_output
 {
-    Texture = <FractalNormalMap>; 
-    MinFilter = 2;
-    MagFilter = 2;
-    MipFilter = 2;
-    AddressU = 1;
-    AddressV = 1;
+    float4 Position  : POSITION;
+    float3 WorldPE   : TEXCOORD0;
+    float2 MainTexUV : TEXCOORD1;
+    float2 FogUV     : TEXCOORD2;
 };
 
-texture TeslaTexture 
-<string UIWidget = "None"; string SasBindAddress = "WW3D.FXLightningTeslaHit";>; //512 size
-sampler2D TeslaTextureSampler 
-<string Texture = "TeslaTexture";  string SasBindAddress = "WW3D.FXLightningTeslaHit";> = sampler_state
+struct PS_Tesla_input
 {
-    Texture = <TeslaTexture>; 
-    MipFilter = 2;
-    MinFilter = 2;
-    MagFilter = 2;
-    AddressU = 2; // 1=loop, 2=mirror, 3=clamp, 4=border
-    AddressV = 2;
+    float3 WorldPE   : TEXCOORD0;
+    float2 MainTexUV : TEXCOORD1;
+    float2 FogUV     : TEXCOORD2;
 };
 
-float3 getTeslaMap(float2 vpos, float time, float eyetilt)
+VS_Tesla_output VS_Solid(VS_VFX_input i, uniform int BonePerVertex)
 {
-    float4 nrmUVwithLOD = 0;
-    nrmUVwithLOD.xy = vpos / 256 ;
-    //nrmUVwithLOD.y += time ;
-    //nrmUVwithLOD.w = eyetilt * 3 ;
-    float2 deviation = tex2D(FractalNormalMapSampler, nrmUVwithLOD.xy).xy - 0.5 ;
-    float2 teslaUV = float2(time, (eyetilt * eyetilt))  ;
-    teslaUV += deviation ;
-    float3 teslacolor = tex2D(TeslaTextureSampler, teslaUV).xyz;
-    teslacolor *= lerp( 1 , (teslacolor * teslacolor * 0.25) , eyetilt);
-    float3 extralightedge = float3(1, 2, 4) ;
-    extralightedge *= saturate(0.125 - eyetilt) ;
+    VS_Tesla_output o;
+    float3 worldP;
+    float  vAlpha;
+    TransformVFXPosition(i, BonePerVertex, worldP, vAlpha);
 
-    return teslacolor + extralightedge ;
-}
-*/
-
-float tempRandom(float seed)
-{
-    float4 trim = frac(seed.xxxx / float4(0.2, 0.3, 0.5, 0.7)) ;
-    trim = abs(trim *2 -1 );
-    return dot(trim, 0.25);
+    o.Position  = mul(float4(worldP, 1.0), getVPmatrix());
+    o.WorldPE   = worldP - getEYEpos();
+    o.MainTexUV = i.texcoord.xy;
+    o.FogUV     = getWarfogUV(float4(worldP, 1.0));
+    return o;
 }
 
-float3 getTeslaMap(float2 nrmuv, float time, float eyetilt)
+VS_Tesla_output VS_Wire(VS_VFX_input i, uniform int BonePerVertex)
 {
-    float3 teslacolor = float3(0.125, 0.25, 1);
+    VS_Tesla_output o;
+    float3 worldP;
+    float3 worldN;
+    float  vAlpha;
+    TransformVFXPosNormal(i, BonePerVertex, worldP, worldN, vAlpha);
 
-    float rand1 = tempRandom( time + eyetilt );  // 0--1
-    float fbase = 1 - eyetilt ;
-    float1 ripple = rand1 + fbase - 1  ;
-    ripple = saturate(ripple);
+    // 沿法线微外扩并随时间与空间位置高频电弧抖动
+    float jitter = primeRandom(Time * 10.0 + worldP.x * 0.13 + worldP.y * 0.17);
+    worldP      += worldN * (0.30 + 0.30 * jitter);
 
-    return teslacolor * ripple  ;
+    o.Position  = mul(float4(worldP, 1.0), getVPmatrix());
+    o.WorldPE   = worldP - getEYEpos();
+    o.MainTexUV = i.texcoord.xy;
+    o.FogUV     = getWarfogUV(float4(worldP, 1.0));
+    return o;
 }
 
+float4 PS_Solid(PS_Tesla_input i) : COLOR
+{
+    float  fresnel = vfxFacetFresnelCheap(i.WorldPE);
+    float3 worldP  = i.WorldPE + getEYEpos();
 
-#include "PBR5-10-objects-ARPBR.FX"
+    float  arcRand = primeRandom(Time * 6.0 + fresnel * 3.0 + dot(worldP.xy, 0.1));
+    float  wave    = abs(frac(Time * 2.5 + i.MainTexUV.x * 2.0 + i.MainTexUV.y * 3.0) * 2.0 - 1.0);
+    float  spark   = saturate(arcRand + fresnel - 0.55);
 
+    float3 color = float3(0.02, 0.06, 0.22)
+                 + float3(0.20, 0.55, 2.00) * (spark + wave * 0.35 * fresnel)
+                 + float3(0.85, 0.95, 1.60) * pow(spark * wave, 2.0);
 
-/*
-//this is : objectstesla.fxo
-fxc.exe /O2 /T fx_2_0 /Fo   FXO\objectstesla.fxo   objectstesla.fx
+#ifndef _3DSMAX_
+    color *= tex2D(ShroudTextureSampler, i.FogUV).rgb;
+#endif
+    color *= TintColor;
 
-*/
+#ifdef _3DSMAX_
+    if (PV_SRGB) { color = sqrt(saturate(color)); }
+#endif
+    return float4(color, 1.0);
+}
+
+float4 PS_Wire(PS_Tesla_input i) : COLOR
+{
+    float  fresnel = vfxFacetFresnelCheap(i.WorldPE);
+    float3 worldP  = i.WorldPE + getEYEpos();
+    float  flicker = 0.35 + 0.65 * primeRandom(Time * 14.0 + worldP.z * 0.2);
+
+    float3 color = float3(0.45, 0.85, 2.40) * flicker * (0.45 + 0.55 * fresnel);
+
+#ifndef _3DSMAX_
+    color *= tex2D(ShroudTextureSampler, i.FogUV).rgb;
+#endif
+    color *= TintColor;
+
+#ifdef _3DSMAX_
+    if (PV_SRGB) { color = sqrt(saturate(color)); }
+#endif
+    return float4(color, 1.0);
+}
+
+// ----------------------------------------------------------------------------
+// Techniques
+// ----------------------------------------------------------------------------
+#ifdef _3DSMAX_
+
+technique MAXPREV
+{
+    pass p0
+    {
+        FillMode         = SOLID;
+        VertexShader     = compile vs_3_0 VS_Solid(-1);
+        PixelShader      = compile ps_3_0 PS_Solid();
+        ZEnable          = 1;
+        ZFunc            = D3DCMP_LESSEQUAL;
+        ZWriteEnable     = 1;
+        CullMode         = D3DCULL_CW;
+        AlphaBlendEnable = 0;
+        AlphaTestEnable  = 0;
+    }
+    pass p1
+    {
+        FillMode         = WIREFRAME;
+        VertexShader     = compile vs_3_0 VS_Wire(-1);
+        PixelShader      = compile ps_3_0 PS_Wire();
+        ZEnable          = 1;
+        ZFunc            = D3DCMP_LESSEQUAL;
+        ZWriteEnable     = 0;
+        CullMode         = D3DCULL_CW;
+        AlphaBlendEnable = 1;
+        SrcBlend         = D3DBLEND_ONE;
+        DestBlend        = D3DBLEND_ONE;
+        AlphaTestEnable  = 0;
+    }
+}
+
+#else // _3DSMAX_
+
+int VSchooserExpr()
+{
+    return clamp(NumJointsPerVertex, 0, 2);
+}
+
+VertexShader VS_Solid_Array[3] = {
+    compile vs_3_0 VS_Solid(0),
+    compile vs_3_0 VS_Solid(1),
+    compile vs_3_0 VS_Solid(2),
+};
+
+VertexShader VS_Wire_Array[3] = {
+    compile vs_3_0 VS_Wire(0),
+    compile vs_3_0 VS_Wire(1),
+    compile vs_3_0 VS_Wire(2),
+};
+
+technique Default
+{
+    pass p0
+    {
+        FillMode         = SOLID;
+        VertexShader     = VS_Solid_Array[ VSchooserExpr() ];
+        PixelShader      = compile ps_3_0 PS_Solid();
+        ZEnable          = 1;
+        ZFunc            = D3DCMP_LESSEQUAL;
+        ZWriteEnable     = 1;
+        CullMode         = D3DCULL_CW;
+        AlphaBlendEnable = 0;
+        AlphaTestEnable  = 0;
+    }
+    pass p1
+    {
+        FillMode         = WIREFRAME;
+        VertexShader     = VS_Wire_Array[ VSchooserExpr() ];
+        PixelShader      = compile ps_3_0 PS_Wire();
+        ZEnable          = 1;
+        ZFunc            = D3DCMP_LESSEQUAL;
+        ZWriteEnable     = 0;
+        CullMode         = D3DCULL_CW;
+        AlphaBlendEnable = 1;
+        SrcBlend         = D3DBLEND_ONE;
+        DestBlend        = D3DBLEND_ONE;
+        AlphaTestEnable  = 0;
+    }
+}
+
+technique Default_M
+{
+    pass p0
+    {
+        FillMode         = SOLID;
+        VertexShader     = VS_Solid_Array[ VSchooserExpr() ];
+        PixelShader      = compile ps_3_0 PS_Solid();
+        ZEnable          = 1;
+        ZFunc            = D3DCMP_LESSEQUAL;
+        ZWriteEnable     = 1;
+        CullMode         = D3DCULL_CW;
+        AlphaBlendEnable = 0;
+        AlphaTestEnable  = 0;
+    }
+}
+
+technique _CreateShadowMap
+{
+    pass p0
+    {
+        VertexShader     = VS_VFX_Depth_Array[ VFX_DepthVSChooser() ];
+        PixelShader      = compile ps_2_0 PS_VFX_Depth();
+        ZEnable          = 1;
+        ZFunc            = D3DCMP_LESSEQUAL;
+        ZWriteEnable     = 1;
+        CullMode         = D3DCULL_CW;
+        AlphaBlendEnable = 0;
+        AlphaTestEnable  = 0;
+    }
+}
+
+#endif // _3DSMAX_

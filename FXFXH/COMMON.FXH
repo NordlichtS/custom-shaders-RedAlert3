@@ -43,7 +43,7 @@ string DefaultParameterScopeBlock = "material";
 
 #ifndef SPECIAL_SAS_HEADER
 
-int _SasGlobal : SasGlobal  
+int _SasGlobal : SasGlobal
 <
     int3 SasVersion = int3(1, 0, 0);
     string UIWidget = "None";
@@ -261,7 +261,7 @@ texture ShroudTexture
     Texture = < ShroudTexture >;
     MinFilter = 2;
     MagFilter = 2;
-    MipFilter = 1;
+    MipFilter = 0;
     AddressU = 3; //clamp
     AddressV = 3;
 };
@@ -282,7 +282,7 @@ texture CloudTexture
     Texture = < CloudTexture >;
     MinFilter = 2;
     MagFilter = 2;
-    MipFilter = 1;
+    MipFilter = 2; // FOR ROUGHNESS
     AddressU = 1;
     AddressV = 1;
     //AddressW = 3;
@@ -364,14 +364,12 @@ float4x4 MAXprojection : Projection;
 
 // preview variables ==================
 
-    /*
     float PV_boneALPHA
     <
         string UIName = "PV_boneALPHA"; 
         float UIMax = 1; float UIMin = 0; float UIStep = 0.1; 
         bool ExportValue = false;
     > = 1 ;
-    */
 
     bool PV_SRGB
     <

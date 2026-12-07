@@ -1,0 +1,15 @@
+# Compiled shader binaries and build artifacts
+FXFXH/FXO/
+*.fxo
+*.cso
+*.asm
+*.obj
+*.bin
+*.pdb
+*.tmp
+
+# Archived deprecated shader/header drafts
+*.txt
+
+# Local coding-agent progress tracker
+PROJECT_PROGRESS.md
