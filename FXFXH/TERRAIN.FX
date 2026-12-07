@@ -543,16 +543,22 @@ VSOutputDefault VS_Default(
     o.Color_Accent_Blend.w = Color.w;
 
 	o.WorldP = Position;
-	o.WorldN = Normal;
+	// Normalize vertex normal and use Z-attenuated horizontal World Space tangent basis so vertical walls fade out normal mapping
+	float3 unitNormal = normalize(Normal); // Ensure unit normal after vertex unpacking
+	o.WorldN = unitNormal;
 	o.WorldT = 0 ;
 	o.WorldB = 0 ;
-	if(renderingMode == RenderingMode_Scorch)	{
+	if (renderingMode == RenderingMode_Scorch)
+	{
 		o.WorldT = Tangent;
 		o.WorldB = Binormal;
-	}	else	{
-		o.WorldT = cross(Normal, float3(-1, 0, 0));
-		o.WorldB = cross(Normal, float3( 0, 1, 0));
-	};
+	}
+	else
+	{
+		float flatTangentScale = saturate(unitNormal.z); // Compress horizontal tangents toward 0 on vertical walls and overhangs
+		o.WorldT = float3(0, -flatTangentScale, 0); // Flat-ground WorldT (0, -1, 0) scaled by normal Z
+		o.WorldB = float3(-flatTangentScale, 0, 0); // Flat-ground WorldB (-1, 0, 0) scaled by normal Z
+	}
 
     // Output texture information
     o.BaseTexCoord_BlendWeight.xy = BaseTexCoord;
@@ -716,16 +722,23 @@ float4 PS_Default(   //HIGH QUALITY PS ALL USE THIS
 	{
 		float4 normal_specular = tex2D(normalSampler, BaseTexCoord);
 
-        if(renderingMode == RenderingMode_TerrainTile && isTextureAtlasEnabled)
+        // Select specular mask channel by renderingMode so non-atlas TerrainTile reads baseTextureValue.w (BUG-27 fix)
+        if ((renderingMode == RenderingMode_TerrainTile) && (isTextureAtlasEnabled))
         {
             float4 normal_specular1 = tex2D(normalSampler, i.BlendTex1Coord_BlendTex2Coord.xy);
             float4 normal_specular2 = tex2D(normalSampler, i.BlendTex1Coord_BlendTex2Coord.wz);
-			specmap = baseTextureValue.w;
+            specmap = baseTextureValue.w;
             normal_specular = lerp(normal_specular, normal_specular1, blendWeight.x) ;
             normal_specular = lerp(normal_specular, normal_specular2, blendWeight.y) ;
         }
-		else
-		{   specmap = normal_specular.z;	};
+        else if (renderingMode == RenderingMode_TerrainTile)
+        {
+            specmap = baseTextureValue.w;
+        }
+        else
+        {
+            specmap = normal_specular.z;
+        }
 
         normalmap = normal_specular.xy * 2 - 1;
 	}
