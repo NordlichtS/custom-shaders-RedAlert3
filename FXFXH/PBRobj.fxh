@@ -141,6 +141,14 @@ float BumpScale
 > = 1.5;
 // 法线凹凸缩放，反了写负值，0 则关闭法线细节
 
+#ifdef _3DSMAX_
+bool PV_SwapTangentXY
+<   string UIName = "PV_SwapTangentXY";
+    bool ExportValue = false;
+> = true;
+// 仅 3ds Max 预览：控制是否互换视口切线与副切线，不随模型导出，不影响游戏编译分支
+#endif // _3DSMAX_
+
 // --- 全局风格化光照常数（默认值近似拟合 Substance Painter / 业界标准观感） ---
 // 定义 STYLE_CONST_TWEAK 时暴露为可调参数（已按合理范围钳制 UIMin/UIMax）；未定义时锁定为编译期 static const
 
@@ -235,9 +243,9 @@ VS_H_output VSforMAX(VS_3dsmax_input i)
     o.VertexColor.w   = PV_boneALPHA;                                                // 预览骨骼第 8 个 float（透明度或履带滚动）
     o.CoordOBJ        = i.position.xyz;
 
-    // 3ds Max 视口切线与副切线相对游戏导出惯例对调
-    float3 maxTangent  = i.binormal.xyz;
-    float3 maxBinormal = i.tangent.xyz;
+    // 3ds Max 视口切线与副切线按 PV_SwapTangentXY 控制是否互换
+    float3 maxTangent  = (PV_SwapTangentXY) ? i.binormal.xyz : i.tangent.xyz;
+    float3 maxBinormal = (PV_SwapTangentXY) ? i.tangent.xyz  : i.binormal.xyz;
 
     float4 WorldPosition = mul(i.position, MAXworld);
     o.WorldN             = mul(i.normal.xyz, (float3x3)MAXworld);
