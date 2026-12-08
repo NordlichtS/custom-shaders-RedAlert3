@@ -367,13 +367,12 @@ VSOutputDefault VS_Default(
     float3 unitNormal = normalize(Normal);
     o.WorldN = unitNormal;
 
-#ifdef VERTEX_ACCENT_LIGHT
-    // 官方半截断 Lambert 氛围光（/2 避免 COLOR0 [0,1] 钳制，PS 中 *2 还原）
-    float3 accentLight = DirectionalLight[1].Color * saturate(dot(unitNormal, DirectionalLight[1].Direction))
-                       + DirectionalLight[2].Color * saturate(dot(unitNormal, DirectionalLight[2].Direction));
-    o.Color_Accent_Blend = float4(accentLight * 0.5, Color.w);
-#else
     o.Color_Accent_Blend = float4(0.0, 0.0, 0.0, Color.w);
+#ifdef VERTEX_ACCENT_LIGHT
+    // 拉伸到整个球的 Lambert 氛围光，不再除2
+    float3 accentLight = DirectionalLight[1].Color * (dot(unitNormal, DirectionalLight[1].Direction) * 0.5 + 0.5)
+                       + DirectionalLight[2].Color * (dot(unitNormal, DirectionalLight[2].Direction) * 0.5 + 0.5);
+    o.Color_Accent_Blend.rgb = accentLight ;
 #endif
 
     if (renderingMode == RenderingMode_Scorch)
@@ -492,14 +491,14 @@ float4 PS_Default(
 ) : COLOR
 {
     // 风格化光照常数
-    const float MinRoughness_Dark   = 0.40;
-    const float MinRoughness_Bright = 0.10;
-    const float BumpScale           = 1.333;
+    const float MinRoughness_Dark   = 0.3;
+    const float MinRoughness_Bright = 0.1;
+    const float BumpScale           = 1.5;
     const float K_diffuse           = 1.0;
-    const float K_specular          = 1.0;
-    const float K_ambient           = 0.5;
-    const float K_envSpec           = 1.0;
-    const float K_pointLight        = 1.0;
+    const float K_specular          = 1.2;
+    const float K_ambient           = 1.0;
+    const float K_envSpec           = 0.8;
+    const float K_pointLight        = 1.5;
 
     float3 WorldP = i.WorldPE + EyePosition;
 
@@ -581,7 +580,7 @@ float4 PS_Default(
     // ------------------------------------------------------------------------
     // 2. 风格化粗糙度（由 macroColor 扰动最低粗糙度）与高光参数
     // ------------------------------------------------------------------------
-    float  macroLuma           = dot(macroColor, float3(0.333333, 0.333333, 0.333333));
+    float  macroLuma           = dot(macroColor, macroColor);
     float  minRoughness        = lerp(MinRoughness_Dark, MinRoughness_Bright, macroLuma);
     float  perceptualRoughness = lerp(1.0, minRoughness, specmap);
     float  linearRoughness     = perceptualRoughness * perceptualRoughness;
@@ -594,11 +593,12 @@ float4 PS_Default(
     // ------------------------------------------------------------------------
     // 3. 环境光漫反射（无 AO）+ 环境光镜面反射（仅受 AmbientLightColor，F0=0）
     // ------------------------------------------------------------------------
+
+    float3 irradi_color = AmbientLightColor;
 #ifdef VERTEX_ACCENT_LIGHT
-    float3 irradi_color = (i.Color_Accent_Blend.rgb * 2.0 + AmbientLightColor) * K_ambient;
-#else
-    float3 irradi_color = AmbientLightColor * K_ambient;
+    irradi_color += i.Color_Accent_Blend.rgb  ;
 #endif
+    irradi_color *= K_ambient ;
 
     float omNV       = 1.0 - saturate(dot(V, N));
     float omNV2      = omNV * omNV;
@@ -627,7 +627,7 @@ float4 PS_Default(
         samples.z = tex2Dlod(ShadowMapSampler, float4(ShadowMapUV.xy + SM4.zx, 0.0, 0.0)).x;
         samples.w = tex2Dlod(ShadowMapSampler, float4(ShadowMapUV.xy + SM4.zw, 0.0, 0.0)).x;
 
-        float4 sunlightquad = saturate((samples - ShadowMapUV.z) * 255.0 + 0.25);
+        float4 sunlightquad = saturate((samples - ShadowMapUV.z) * 512 + 0.25);
         float2 bLR = lerp(sunlightquad.xy, sunlightquad.zw, fractionalUV.x);
         float  bUD = lerp(bLR.x, bLR.y, fractionalUV.y);
         sunColor *= bUD;
