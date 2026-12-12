@@ -85,9 +85,36 @@ These values can be driven by textures, constants, or hardcoded logic depending 
 
 ## Feature Notes
 
+### Final Forward-Rendering Update, DECEMBER 2026
+
+>  This is the last forward-rendering version of this shader suite. Future development will move to a **Deferred Rendering** pipeline.
+
+What is included in this update:
+
+- **Simplified Lighting & Hook Architecture:** `FXFXH/PBRobj.fxh` now unifies a streamlined main PBR lighting pass and trilinear PCF shadows, delegate per-variant effects (damage, frozen, buildup, lightmaps, tread scrolling, etc.) to small outer `.fx` files through zero-overhead compile-time hooks (`CUSTOM_VS_UV_HOOK`, `CUSTOM_PS_MATERIAL_HOOK`, `CUSTOM_PS_M_HOOK`, `CUSTOM_STYLE_CONST_HOOK`, `CUSTOM_SHADOW_ALPHA_HOOK`). `TERRAIN.FX` and the standalone `objectsterrain.fx` are also aligned to the same stylized terrain shading model.
+- **Per-Shader Tunable Style Constants:** Each `.fx` variant overrides its own style constants inside `ModifyStyleConstPS` (folded as compile-time constants with zero runtime cost), while `FXFXH/objectsPBR.fx` exposes them as editable material parameters for live tweaking.
+- **Batch Compile & `.big` Packaging Script:** Added `FXFXH/compile_and_pack_big.py` to batch-compile the target `.fx` list with `fxc.exe` into `FXFXH/FXO/`, pack all `.fxo  .scrapeo` files into a BIG4 archive (`shadermod_<YYMMDD>.big`), and optionally copy it to `Documents\Red Alert 3\Mods\shadermod`.
+
+#### How to Tune the Style Constants
+
+![Style constants hook](preview_images/styleconstant.png)
+
+Because the inline source comments are written in Chinese, here is a quick English reference for the 8 constants inside `ModifyStyleConstPS` (edit them directly in each `.fx` file and recompile, or tweak them live in `FXFXH/objectsPBR.fx`):
+
+| Constant | Purpose |
+| :--- | :--- |
+| `minRoughness` | Minimum perceptual roughness when `spm.r = 1` (prevents division by zero and sets the sharpest specular/reflection). |
+| `kDiffuse` | Direct light (sun + point lights) diffuse multiplier. |
+| `kSpecular` | Direct light specular intensity multiplier. |
+| `kAmbient` | Ambient diffuse fill multiplier. |
+| `kSkybox` | Environment / skybox specular reflection multiplier. |
+| `kExtraHC` | Extra self-illumination boost on faction-color areas (`spm.b`). |
+| `kFresnel` | Fresnel `F0` compensation for dielectrics; can also be increased as pseudo-metalness compensation for vanilla textures without a metalness map. |
+| `emissiveMultiplier` | Global emissive strength multiplier using `spm.a`. A negative value automatically inverts the mask to `1 - spm.a`. |
+
 ### Unlimited Deferred Light Volume, 2026
 
-This is a temporary solution for implementing unlimited amount of point lights, and avoid tearing caused by the original 8-per-object limits. It will be repleced by real deferred rendering pipeline in the future.
+Screen-space derivative normal in volume mesh detection. This is a temporary solution for implementing unlimited amount of point lights, and avoid tearing caused by the original 8-per-object limits. It will be repleced by real deferred rendering pipeline in the future.
 
 ### Depth Buffer Carving, 2026
 

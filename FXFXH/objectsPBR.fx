@@ -1,6 +1,18 @@
 // ============================================================================
 // objectsPBR.fx - 通用 PBR 变种（开启 ENV_CUSTOM 预过滤天空盒与全局风格常数可调）
 // ============================================================================
+//#define _3DSMAX_
+/*
+
+fxc.exe /O2 /T fx_2_0 /Fo   objectsPBR.fxo   objectsPBR.FX
+
+fxc.exe /T fx_2_0 /Fo   objectsPBR.fxo   objectsPBR.FX  
+
+
+*/
+
+
+
 
 #define REAL_PBR_TEXTURE
 #define ENV_CUSTOM
