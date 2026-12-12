@@ -3,7 +3,7 @@
 // 整合版高画质 Objects & Buildings PBR 核心依赖头文件：
 //   - 引用架构：仅引用 COMMON.FXH，并在本文件内自包含全部所需 VS（全四元数骨骼旋转、双骨骼软绑定禁用切线空间）与阴影 PS
 //   - 扩展架构：所有外层特效（履带滚动、建筑损伤、光照图、纳米建造、磁暴、铁幕、冰冻）与游戏内 technique 均下放至外层小 .fx 文件；
-//               本文件仅保留核心算法、3 个外层扩展钩子，以及 3ds Max 预览用 technique MAXPREV
+//               本文件仅保留核心算法、5 个外层扩展钩子，以及 3ds Max 预览用 technique MAXPREV
 //   - 环境反射分支：通过 #define ENV_CUSTOM 严格二选一
 //       * 开启 ENV_CUSTOM ：Corona Mod 预过滤天空盒 Cubemap (cmft mipCount=9, glossScale=17, glossBias=3)
 //       * 关闭 ENV_CUSTOM ：ARPBR 程序化地平线上下半球（开启 DYNAMIC_CLOUD_REF 时叠加 ExactDome 动态云反射）
@@ -15,15 +15,16 @@
 // 核心编译开关（外层 .fx 文件在 #include 本文件前按需定义）：
 // #define ENV_CUSTOM              // 开启：使用 Corona Mod 预过滤天空盒；关闭：使用 ARPBR 程序化地平线（可配 DYNAMIC_CLOUD_REF）
 // #define DYNAMIC_CLOUD_REF       // 开启：非 ENV_CUSTOM 且非 _3DSMAX_ 时，在程序化天空盒反射上叠加动态云层反射
-// #define STYLE_CONST_TWEAK       // 开启：将全局风格常数暴露为可调参数；关闭：锁定为编译期 static const
 // #define FORBID_FACTION_COLOR    // 开启：中立物体禁用阵营色混色与阵营色自发光，并避开 RecolorColor 引用
 // #define SPECIAL_SAS_HEADER      // 开启：跳过 COMMON.FXH 默认 _SasGlobal，由外层 .fx 自行声明完整 _SasGlobal（如 MaxLocalLights = 8、RenderBin）
 // #define _3DSMAX_                // 开启：3ds Max 预览模式（禁用阴影/云影/迷雾贴图采样，使用预览灯光与 MAXPREV technique）
+// #define REAL_PBR_TEXTURE        // 开启时放弃兼容原版材质的F0，而是专用金属度通道
 //
 // 外层扩展钩子（外层小 .fx 文件在 #include 本文件前定义对应宏与函数即可接入，零运行时分支开销）：
 // #define CUSTOM_VS_UV_HOOK       // 需定义：void ModifyVertexUVAlpha(inout float4 mainTexUV, inout float vAlpha)
-// #define CUSTOM_PS_MATERIAL_HOOK // 需定义：void ModifyMaterialPS(float4 mainTexUV, float vAlpha, float3 worldPE, float2 vPos, inout float3 N, float3 V, float time, inout float3 baseColor, inout float sm, inout float metalness, inout float3 extra_glow, inout float3 extra_cavity, inout float extra_alpha)
-// #define CUSTOM_PS_M_HOOK        // 需定义：void ModifyMaterialPS_M(float4 mainTexUV, float vAlpha, inout float3 baseColor, inout float3 extra_glow, inout float extra_alpha)
+// #define CUSTOM_PS_MATERIAL_HOOK // 需定义：void ModifyMaterialPS(float4 mainTexUV, float vAlpha, float3 worldPE, float2 vPos, inout float3 N, float3 V, float time, float3 realHC, inout float3 baseColor, inout float sm, inout float metalness, inout float3 extra_glow, inout float3 extra_cavity, inout float extra_alpha)
+// #define CUSTOM_STYLE_CONST_HOOK // 需定义：void ModifyStyleConstPS(inout float minRoughness, inout float kDiffuse, inout float kSpecular, inout float kAmbient, inout float kSkybox, inout float kExtraHC, inout float kFresnel, inout float emissiveMultiplier)
+// #define CUSTOM_PS_M_HOOK        // 需定义：void ModifyMaterialPS_M(float4 mainTexUV, float vAlpha, float3 realHC, inout float3 baseColor, inout float3 extra_glow, inout float extra_alpha)
 // #define CUSTOM_SHADOW_ALPHA_HOOK// 需定义：void ModifyShadowAlphaPS(float4 mainTexUV, float vAlpha, inout float extra_alpha)
 
 #include "COMMON.FXH"
@@ -129,11 +130,6 @@ sampler2D NormalMapSampler
 
 // --- 单材质微调参数（始终暴露给材质面板） ---
 
-float EmissiveMultiplier
-<   string UIName = "EmissiveMultiplier(glow)"; float UIMin = -9.0; float UIMax = 9.0; float UIStep = 0.1;
-> = 0.0;
-// 自发光总乘子；写负数时自动反转读取 1 - spm.a
-
 float BumpScale
 <   string UIName = "BumpScale(NRM)";
     string UIWidget = "Slider";
@@ -148,58 +144,6 @@ bool PV_SwapTangentXY
 > = true;
 // 仅 3ds Max 预览：控制是否互换视口切线与副切线，不随模型导出，不影响游戏编译分支
 #endif // _3DSMAX_
-
-// --- 全局风格化光照常数（默认值近似拟合 Substance Painter / 业界标准观感） ---
-// 定义 STYLE_CONST_TWEAK 时暴露为可调参数（已按合理范围钳制 UIMin/UIMax）；未定义时锁定为编译期 static const
-
-#ifdef STYLE_CONST_TWEAK
-
-    float MinRoughness
-    <   string UIName = "MinRoughness"; float UIMin = 0.05; float UIMax = 0.50; float UIStep = 0.01;
-    > = 0.12;
-    // spm.r = 1 时的最低感官粗糙度（下限防止 1/r^4 溢出，同时保留清晰反射与天空盒 Mip 层次）
-
-    float K_diffuse
-    <   string UIName = "K_diffuse"; float UIMin = 0.0; float UIMax = 2.0; float UIStep = 0.05;
-    > = 1.0;
-    // 直接光漫反射乘子（业界标准 Lambert 基准为 1.0）
-
-    float K_specular
-    <   string UIName = "K_specular"; float UIMin = 0.0; float UIMax = 1.0; float UIStep = 0.01;
-    > = 0.25;
-    // 直接光高光基础乘子（拟合 Cook-Torrance 相对 Lambert 约 1/4 的参考基准比例）
-
-    float K_ambient
-    <   string UIName = "K_ambient"; float UIMin = 0.0; float UIMax = 2.0; float UIStep = 0.05;
-    > = 0.5;
-    // 环境漫反射乘子（均衡 AccentLight + AmbientLight 暗部补光）
-
-    float K_skybox
-    <   string UIName = "K_skybox"; float UIMin = 0.0; float UIMax = 2.0; float UIStep = 0.05;
-    > = 0.8;
-    // 天空盒环境镜面反射整体乘子（略留老引擎 LDR/Bloom 压暗余量）
-
-    float K_extraHC
-    <   string UIName = "K_extraHC"; float UIMin = 0.0; float UIMax = 2.0; float UIStep = 0.05;
-    > = 0.0;
-    // 阵营色额外自发光亮度
-
-    float K_fresnel
-    <   string UIName = "K_fresnel"; float UIMin = 0.0; float UIMax = 0.5; float UIStep = 0.01;
-    > = 0.05;
-    // 非金属随光滑度叠加的白色 F0 补偿系数 (f0Boost = K_fresnel * sm，0.04 标准电介质 F0)
-
-#else // STYLE_CONST_TWEAK
-
-    static const float MinRoughness = 0.12; // spm.r = 1 时的最低（感官？）粗糙度，防止除零
-    static const float K_diffuse    = 1.0;  // 直接光漫反射基准乘子
-    static const float K_specular   = 0.25; // 直接光高光基准乘子
-    static const float K_ambient    = 0.5;  // 环境漫反射补光乘子
-    static const float K_skybox     = 0.8;  // 天空盒环境镜面反射乘子
-    static const float K_extraHC    = 1.0;  // 阵营色额外自发光亮度
-    static const float K_fresnel    = 0.05; // 标准电介质白色 F0 补偿系数
-
-#endif // STYLE_CONST_TWEAK
 
 
 // ============================================================================
@@ -502,6 +446,23 @@ float4 PS_H_UNIFIED(PS_H_input i) : COLOR
 {
     float4 OUTCOLOR = float4(0.0, 0.0, 0.0, 1.0); // 安全初始化像素输出颜色与默认不透明 Alpha
 
+    // 全局风格化光照常数安全初始化（外层 .fx 可通过 CUSTOM_STYLE_CONST_HOOK 覆盖）
+    float minRoughness      = 0.1; // spm.r = 1 时的最低感官粗糙度，防止除零
+    float kDiffuse          = 1.0;  // 直接光漫反射基准乘子
+    float kSpecular         = 0.3; // 直接光高光基准乘子
+    float kAmbient          = 0.5;  // 环境漫反射补光乘子
+    float kSkybox           = 0.8;  // 天空盒环境镜面反射乘子
+    float kExtraHC           = 0.4;  // 阵营色额外自发光亮度
+    float kFresnel           = 0.2;  // 标准电介质白色 F0 补偿系数。兼容模式下额外补偿金属度。
+    float emissiveMultiplier = 0.0;  // 自发光总乘子；写负数时自动反转读取 1 - spm.a
+
+#ifdef CUSTOM_STYLE_CONST_HOOK
+    ModifyStyleConstPS(
+        minRoughness, kDiffuse, kSpecular,
+        kAmbient, kSkybox, kExtraHC, kFresnel, emissiveMultiplier
+    );
+#endif // CUSTOM_STYLE_CONST_HOOK
+
     // ------------------------------------------------------------------------
     // 1. 三张标准贴图采样 + 后续扩展接口初始化
     // ------------------------------------------------------------------------
@@ -530,37 +491,51 @@ float4 PS_H_UNIFIED(PS_H_input i) : COLOR
     float3 realHC    = (HasRecolorColors) ? RecolorColor : float3(1.0, 1.0, 1.0);    // 有阵营色时取玩家色，中立/无阵营色保持白色 1.0
     float3 baseColor = dif.rgb * lerp(1 , realHC, spm.b);         // 按 spm.b 浓度将贴图基础色染向玩家阵营色
 #else
+    float3 realHC    = float3(1.0, 1.0, 1.0);
     float3 baseColor = dif.rgb;                                                      // 禁用阵营色时直接使用贴图基础色（不引用 RecolorColor）
 #endif // FORBID_FACTION_COLOR
     baseColor *= baseColor;     // Gamma 2.0 平方近似 sRGB -> 线性空间，避免昂贵的 pow(c, 2.2)
 
-    // 自发光：EmissiveMultiplier < 0 时反转读取 spm.a (1 - spm.a)
-    float emissiveChannel = (EmissiveMultiplier < 0.0) ? (1.0 - spm.a) : spm.a;      // 负乘子自动反相遮罩，兼容不同贴图规范
-    extra_glow += baseColor * (emissiveChannel * abs(EmissiveMultiplier));           // 以基础色乘自发光通道与绝对强度累加
+    // 自发光：emissiveMultiplier < 0 时反转读取 spm.a (1 - spm.a)
+    float emissiveChannel = (emissiveMultiplier < 0.0) ? (1.0 - spm.a) : spm.a;      // 负乘子自动反相遮罩，兼容不同贴图规范
+    extra_glow += baseColor * emissiveChannel * abs(emissiveMultiplier);           // 以基础色乘自发光通道与绝对强度累加
 #ifndef FORBID_FACTION_COLOR
-    extra_glow += realHC * (spm.b * K_extraHC);                                      // 阵营色额外自发光增量，直接叠加避免污染漫反射
+    extra_glow += dif.rgb * realHC.rgb * realHC.rgb * spm.b * kExtraHC.x;                                      // 阵营色额外自发光增量，直接叠加避免污染漫反射
 #endif // FORBID_FACTION_COLOR
 
     float  AOchannel           = nrm.a;                                              // NormalMap Alpha 作为环境光遮蔽 (AO)
     float  sm                  = spm.r;                                              // 光滑度 0..1 (感官粗糙度之反转)
     float  metalness           = spm.g;                                              // 金属度 0..1
+#ifndef REAL_PBR_TEXTURE  //兼容原版贴图，混合表达金属度
+    float metalboost = smoothstep(0, 1, spm.r) - 1 + kFresnel;
+    metalness = max(spm.g, metalboost);
+#endif
 
 #ifdef CUSTOM_PS_MATERIAL_HOOK
     ModifyMaterialPS(
-        i.MainTexUV, i.VertexColor.w, i.WorldPE, i.vPos, N, V, Time,
+        i.MainTexUV, i.VertexColor.w, i.WorldPE, i.vPos, N, V, Time, realHC,
         baseColor, sm, metalness, extra_glow, extra_cavity, extra_alpha
     );
 #endif // CUSTOM_PS_MATERIAL_HOOK
 
-    float3 R                   = reflect(-V, N);                                     // 在材质扩展钩子之后计算反射向量（支持特效微调法线 N）
-    float  perceptualRoughness = lerp(1.0, MinRoughness, sm);                         // 先在感官粗糙度空间用 MinRoughness 与 spm.r 做 lerp (保证 >0)
+    float3 R   = reflect(-V, N);      // 在材质扩展钩子之后计算反射向量（支持特效微调法线 N）
+
+    float  perceptualRoughness = lerp(1.0, minRoughness, sm);                         // 先在感官粗糙度空间用 minRoughness 与 spm.r 做 lerp (保证 >0)
     float  linearRoughness     = perceptualRoughness * perceptualRoughness;          // 再平方转换为线性/角度粗糙度 alpha，供天空盒与高光共用
     float3 diffuseColor        = baseColor * (1 - metalness);  // 纯金属无漫反射，按金属度线性衰减至 0
-    float  gTermCap            = sm * sm;                                                 // 粗糙边缘压制因子：spm.r=0 时严格归 0 守住纯黑接缝/孔洞
+    float  gTermCap            = sm ;                     // 粗糙边缘压制因子：spm.r=0 时严格归 0 守住纯黑接缝/孔洞
 
-    // 理想非金属基础 F0=0，随光滑度叠加 (K_fresnel * spm.r)^2 白色补偿
-    float  f0Boost = K_fresnel * sm;                                                  // 补偿强度随光滑度线性起步，最粗糙面 (s=0) 无补偿
-    float3 f0 = saturate(baseColor * metalness + f0Boost.xxx);                       // 金属继承 baseColor、非金属基数为 0，叠加补偿后钳位 <=1.0
+    // 理想非金属基础 F0=0，随光滑度叠加 (kFresnel * spm.r) 白色补偿
+    float3 f0_ideal = baseColor * metalness ;        // 金属继承 baseColor、非金属基数为 0
+    float3 f0_sun = f0_ideal ;   
+    float3 f0_env = f0_ideal ;         // 兼容模式下天空盒的F0无补偿
+#ifdef REAL_PBR_TEXTURE
+    f0_env = f0_sun = f0_ideal + kFresnel * sm ;
+#else 
+    float3 lumine = dot(f0_ideal , 0.3 ) + 0.1 ; // 0.1 to 1.0
+    f0_sun = (f0_ideal + 0.05)  / lumine ;  // 0.5 to 1.0
+#endif
+
 
     // ------------------------------------------------------------------------
     // 4. 阳光与点光源共用的简化高光粗糙度参数（零常数，严格 90 度截断）
@@ -569,20 +544,21 @@ float4 PS_H_UNIFIED(PS_H_input i) : COLOR
     // ------------------------------------------------------------------------
     float linearGloss = 1.0 / linearRoughness;                                       // 线性粗糙度的倒数 (1 / alpha = 1 / perceptualRoughness^2)
     float specOOA     = linearGloss ;     // 也换成感官值替代了，原本乘两次     // 1 / alpha^2 = 1 / r^4, sm=0 时严格落在 1.0（90度截断避免泛白）
-    float specPeak    = specOOA * K_specular;                                        // 仅维护同函数内部的亮度-散布度反比关系，全局亮度统一交由 K_specular 调节
+    float specPeak    = specOOA * kSpecular;                                        // 仅维护同函数内部的亮度-散布度反比关系，全局亮度统一交由 kSpecular 调节
 
     // ------------------------------------------------------------------------
     // 5. 环境光漫反射（统一顶点光照）+ 环境镜面反射（#ifdef ENV_CUSTOM 互斥分支）
     // ------------------------------------------------------------------------
     // 环境光与点光源共用的 Fresnel Mask（sin^2(theta_VN) = 0.5 - 0.5 * dot(V, R)，与阳光 Fresnel 写法统一）
     float  sin2Theta_env = 0.5 - 0.5 * dot(V, R);                                    // 直接用 dot(V, R) 将 [-1,1] 映射到 [1,0]，代码更直观
-    float  f_env = sin2Theta_env * sin2Theta_env;                                    // 4 次方收窄正面视角区，保持直视面洁净
-    f_env *= f_env;                                                                  // 8 次方逼近 Schlick 五次方边缘曲线
-    f_env *= gTermCap;                                                               // 乘粗糙压制因子：哑光面与纯黑接缝处不泛白边
-    float3 fresnelMask_env = lerp(f0, float3(1.0, 1.0, 1.0), f_env);                 // 正面取 F0，掠射边缘向白色 1.0 插值
+    float  f_env = pow(sin2Theta_env , 8);                                 // 逼近 Schlick 五次方边缘曲线
+    f_env = min(f_env , gTermCap);                                                               // 乘粗糙压制因子：哑光面与纯黑接缝处不泛白边
+    float3 fresnelMask_env = lerp(f0_env, float3(1.0, 1.0, 1.0), f_env);                 // 正面取 F0，掠射边缘向白色 1.0 插值
 
     // 统一的环境漫反射：直接接收 VS 累积的顶点 AccentLight + 地编环境光
-    float3 irradi_color = (i.VertexColor.rgb + AmbientLightColor) * K_ambient;       // 合并 VS 两个方向氛围光与全局环境光并乘环境强度
+    float3 upper_color  = i.VertexColor.rgb + AmbientLightColor;                                                // 上半球天空颜色取环境光与氛围光之和
+    float3 lower_color  = AmbientLightColor ;    
+    float3 irradi_color = lerp(lower_color, upper_color, (N.z * 0.5 + 0.5)) * kAmbient;       // 合并 VS 两个方向氛围光与全局环境光并乘环境强度
 
 #ifdef ENV_CUSTOM
     // [Corona Mod 预过滤天空盒分支] cmft: mipCount=9 (maxMip=8), glossScale=17, glossBias=3, 对数映射到 0..8 Mip 层
@@ -592,21 +568,20 @@ float4 PS_H_UNIFIED(PS_H_input i) : COLOR
     skybox_color *= skybox_color;                                                    // Gamma 2.0 平方近似 sRGB -> 线性解码
 #else  // ENV_CUSTOM
     // [ARPBR 动态云层与程序化天空盒分支] 拟合模糊地平线与上下半球 + ExactDome 云反射
-    float3 upper_color  = i.VertexColor.rgb + AmbientLightColor;                                                // 上半球天空颜色取环境光与氛围光之和
-    float3 lower_color  = AmbientLightColor ;                                                // 下半球地面反射：保留半暗环境底色
+                                            // 下半球地面反射：保留半暗环境底色
     float3 skybox_color = lerp(lower_color, upper_color, saturate(R.z * linearGloss + 0.5));             // 按 R.z 仰角与光滑锐度混合上下半球，模拟模糊地平线
 
     #if defined(DYNAMIC_CLOUD_REF) && !defined(_3DSMAX_)  // 仅开启 DYNAMIC_CLOUD_REF 且非预览时叠加动态云反射
         float4 cloudProj    = R.xyzz * Cloud.WorldPositionMultiplier_XYZZ;                                      // 用引擎云缩放矩阵将单位反射向量 R 投影到云 UV 增量空间
-        float2 refCloudUV   = i.FogCloudUV.zw + (cloudProj.xy - cloudProj.zw) * 2048;                         // 2048 为固定天穹投影距离，保证 R==Lsun 对齐且无 R.z=0 除零
-        float  cloudMip     = log2(linearRoughness) + 5 ;                             // 假设云图 256x256：log2(linearRoughness * 0.125 * 256) = log2(alpha) + 5
+        float2 refCloudUV   = i.FogCloudUV.zw + (cloudProj.xy - cloudProj.zw) * 1024;                         // 固定天穹投影距离，保证 R==Lsun 对齐且无 R.z=0 除零
+        float  cloudMip     = log2(linearRoughness) + 3 ;             // 假设云图 256x256：log2(linearRoughness * 0.125 * 256) = log2(alpha) + 5
         float3 refCloud     = tex2Dlod(CloudTextureSampler, float4(refCloudUV, 0.0, cloudMip)).rgb;             // 用显式 Mip 采样替代 tex2Dgrad，省去梯度寄存器构造
         float3 cloudRefMult = lerp(float3(1.0, 1.0, 1.0), refCloud, saturate(R.z));                             // 仅上半球 (R.z>0) 叠加云影，朝地面的反射淡出回 1.0
         skybox_color *= cloudRefMult * cloudRefMult;                                                            // 平方线性化云影乘子并调制程序化天空盒
     #endif
 #endif // ENV_CUSTOM
 
-    float3 ambientALL = (irradi_color * diffuseColor + skybox_color * fresnelMask_env * K_skybox) * AOchannel; // 直接叠加环境漫反射与天空盒反射，并统一乘以 AO
+    float3 ambientALL = (irradi_color * diffuseColor + skybox_color * fresnelMask_env * kSkybox) * AOchannel; // 直接叠加环境漫反射与天空盒反射，并统一乘以 AO
 
     // ------------------------------------------------------------------------
     // 6. 阳光光照：三线性 PCF 阴影 + 云影 + 独立阳光 Fresnel + 简化高光
@@ -631,8 +606,8 @@ float4 PS_H_UNIFIED(PS_H_input i) : COLOR
         samples.z = tex2Dlod(ShadowMapSampler, float4(ShadowMapUV.xy + SM4.zx, 0.0, 0.0)).x;  // RU (1/N, 0)
         samples.w = tex2Dlod(ShadowMapSampler, float4(ShadowMapUV.xy + SM4.zw, 0.0, 0.0)).x;  // RD (1/N, 1/N)
 
-        // 深度差转受光比例：255 对应 1/255 ≈ 0.0039 柔和过渡范围，+0.25 对应 0.25/255 ≈ 0.001 起始深度偏移（接近原版 0.0015）
-        float4 sunlightquad = saturate((samples - ShadowMapUV.z) * 255.0 + 0.25);
+        // 深度差转受光比例：1/255 = 0.0039 柔和过渡范围, 0.5/255 = 0.0019 起始深度偏移（原版 0.0015）
+        float4 sunlightquad = saturate((samples - ShadowMapUV.z) * 255.0 + 0.5);
         float2 bLR = lerp(sunlightquad.xy, sunlightquad.zw, fractionalUV.x);                  // 水平双线性插值
         float  bUD = lerp(bLR.x, bLR.y, fractionalUV.y);                                      // 垂直双线性插值 (1=全阳光, 0=全阴影)
         SUNcolor *= bUD;                                                                      // 阴影衰减直接乘到阳光颜色
@@ -645,15 +620,14 @@ float4 PS_H_UNIFIED(PS_H_input i) : COLOR
 
     // 阳光独立计算的 Fresnel 项（半角 sin^2(theta_VH) = 0.5 - 0.5 * dot(V, Lsun)）
     float  sin2Theta_sun = 0.5 - 0.5 * dot(V, Lsun);                                 // 把 dot(V,Lsun)∈[-1,1] 安全映射到 [1,0] 防止背光溢出
-    float  f_sun = sin2Theta_sun * sin2Theta_sun;                                    // 4 次方收窄正面 Fresnel 增亮区
-    // f_sun *= f_sun;                                    // （可能弃用） 8 次方逼近 Schlick 曲线
-    f_sun *= gTermCap;                                    // 粗糙度压制阳光掠射边缘泛白
-    float3 fresnelMask_sun = lerp(f0, float3(1.0, 1.0, 1.0), f_sun);                 // 阳光专用的 Fresnel 乘子
+    float  f_sun = pow(sin2Theta_sun , 2);                      // 阳光用更弱的菲涅尔，边缘更宽
+    f_sun = min( f_sun , gTermCap);                                    // 粗糙度压制阳光掠射边缘泛白
+    float3 fresnelMask_sun = lerp(f0_sun, float3(1.0, 1.0, 1.0), f_sun);                 // 阳光专用的 Fresnel 乘子
 
     // [简化抛物线高光] 展开版 hp_specdist：与点光源共用 specOOA / specPeak
     float sunLobe = saturate(dot(R, Lsun) * specOOA - specOOA + 1.0);                // 展开版抛物线高光裁剪，90 度及张角外钳位到 0
     float sunSpec = (sunLobe * sunLobe) * specPeak;                                  // 平方制造外边缘零斜率平滑拖尾并乘聚焦峰值
-    float3 diffuseTerm = diffuseColor * K_diffuse;                                   // 预乘漫反射反照率与风格系数，供阳光与点光源共用
+    float3 diffuseTerm = diffuseColor * kDiffuse;                                   // 预乘漫反射反照率与风格系数，供阳光与点光源共用
     float3 sunALL      = (diffuseTerm * saturate(sun_tilt) + sunSpec * fresnelMask_sun) // 仅漫反射乘 Lambert，高光不乘 N·L（由 sunMask 做背光硬截断）
                        * (SUNcolor * sunMask);                                       // 统一乘以阳光颜色与 sun_tilt > 0 硬截断屏蔽
 
@@ -699,7 +673,8 @@ float4 PS_H_UNIFIED(PS_H_input i) : COLOR
     #endif
     }
 
-    float3 PLtotal = PLdiffLight * diffuseTerm + PLspecLight * (fresnelMask_env * specPeak); // 循环外统一应用漫反射反照率、风格系数、环境 Fresnel Mask 与高光峰值
+    float3 PLtotal = PLdiffLight * diffuseTerm + PLspecLight * specPeak ; 
+    // 循环外统一应用漫反射反照率、风格系数、高光峰值 、（暂无）菲涅尔滤镜
 
     // ------------------------------------------------------------------------
     // 8. 最终混色、战争迷雾、整体染色与预览输出
@@ -755,6 +730,22 @@ struct PS_M_input
 
 float4 PS_M_UNIFIED(PS_M_input i) : COLOR
 {
+    float minRoughness       = 0.12;
+    float kDiffuse           = 1.0;
+    float kSpecular          = 0.25;
+    float kAmbient           = 0.5;
+    float kSkybox            = 0.8;
+    float kExtraHC           = 0.4;
+    float kFresnel           = 0.1;
+    float emissiveMultiplier = 0.0;
+
+#ifdef CUSTOM_STYLE_CONST_HOOK
+    ModifyStyleConstPS(
+        minRoughness, kDiffuse, kSpecular,
+        kAmbient, kSkybox, kExtraHC, kFresnel, emissiveMultiplier
+    );
+#endif // CUSTOM_STYLE_CONST_HOOK
+
     float4 dif = tex2D(DiffuseTextureSampler, i.MainTexUV.xy);
     float4 spm = tex2D(SpecMapSampler,        i.MainTexUV.xy);
 
@@ -762,15 +753,16 @@ float4 PS_M_UNIFIED(PS_M_input i) : COLOR
     float3 realHC    = (HasRecolorColors) ? RecolorColor : float3(1.0, 1.0, 1.0);
     float3 baseColor = dif.rgb * lerp(1.0, realHC, spm.b);
 #else
+    float3 realHC    = float3(1.0, 1.0, 1.0);
     float3 baseColor = dif.rgb;
 #endif // FORBID_FACTION_COLOR
 
-    float  emissiveChannel = (EmissiveMultiplier < 0.0) ? (1.0 - spm.a) : spm.a;
-    float3 extra_glow      = baseColor * (emissiveChannel * min(abs(EmissiveMultiplier), 2.0));
+    float  emissiveChannel = (emissiveMultiplier < 0.0) ? (1.0 - spm.a) : spm.a;
+    float3 extra_glow      = baseColor * (emissiveChannel * min(abs(emissiveMultiplier), 2.0));
     float  extra_alpha     = dif.a * OpacityOverride;
 
 #ifdef CUSTOM_PS_M_HOOK
-    ModifyMaterialPS_M(i.MainTexUV, i.VertexColor.a, baseColor, extra_glow, extra_alpha);
+    ModifyMaterialPS_M(i.MainTexUV, i.VertexColor.a, realHC, baseColor, extra_glow, extra_alpha);
 #endif // CUSTOM_PS_M_HOOK
 
     float3 flatN = normalize(cross(ddx(i.WorldPE), ddy(i.WorldPE)));

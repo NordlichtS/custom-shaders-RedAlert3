@@ -1,13 +1,12 @@
 // ============================================================================
-// objectsPBR.fx - 通用 PBR 变种（开启 ENV_CUSTOM 预过滤天空盒与 STYLE_CONST_TWEAK 参数微调）
+// objectsPBR.fx - 通用 PBR 变种（开启 ENV_CUSTOM 预过滤天空盒与全局风格常数可调）
 // ============================================================================
 
 #define ENV_CUSTOM
-#define STYLE_CONST_TWEAK
 #define CUSTOM_PS_MATERIAL_HOOK
 
 void ModifyMaterialPS(
-    float4 mainTexUV, float vAlpha, float3 worldPE, float2 vPos, inout float3 N, float3 V, float time,
+    float4 mainTexUV, float vAlpha, float3 worldPE, float2 vPos, inout float3 N, float3 V, float time, float3 realHC,
     inout float3 baseColor, inout float sm, inout float metalness,
     inout float3 extra_glow, inout float3 extra_cavity, inout float extra_alpha)
 {
@@ -26,13 +25,70 @@ void ModifyShadowAlphaPS(float4 mainTexUV, float vAlpha, inout float extra_alpha
 #define CUSTOM_PS_M_HOOK
 
 void ModifyMaterialPS_M(
-    float4 mainTexUV, float vAlpha,
+    float4 mainTexUV, float vAlpha, float3 realHC,
     inout float3 baseColor, inout float3 extra_glow, inout float extra_alpha)
 {
     extra_alpha *= vAlpha;
 }
 
 #endif // _3DSMAX_
+
+// 全局风格化光照常数可调面板（通过 CUSTOM_STYLE_CONST_HOOK 注入 PS_H_UNIFIED）
+float MinRoughness
+<   string UIName = "MinRoughness"; float UIMin = 0.05; float UIMax = 0.50; float UIStep = 0.01;
+> = 0.12;
+// spm.r = 1 时的最低感官粗糙度（下限防止 1/r^4 溢出，同时保留清晰反射与天空盒 Mip 层次）
+
+float K_diffuse
+<   string UIName = "K_diffuse"; float UIMin = 0.0; float UIMax = 2.0; float UIStep = 0.05;
+> = 1.0;
+// 直接光漫反射乘子（业界标准 Lambert 基准为 1.0）
+
+float K_specular
+<   string UIName = "K_specular"; float UIMin = 0.0; float UIMax = 1.0; float UIStep = 0.01;
+> = 0.25;
+// 直接光高光基础乘子（拟合 Cook-Torrance 相对 Lambert 约 1/4 的参考基准比例）
+
+float K_ambient
+<   string UIName = "K_ambient"; float UIMin = 0.0; float UIMax = 2.0; float UIStep = 0.05;
+> = 0.5;
+// 环境漫反射乘子（均衡 AccentLight + AmbientLight 暗部补光）
+
+float K_skybox
+<   string UIName = "K_skybox"; float UIMin = 0.0; float UIMax = 2.0; float UIStep = 0.05;
+> = 0.8;
+// 天空盒环境镜面反射整体乘子（略留老引擎 LDR/Bloom 压暗余量）
+
+float K_extraHC
+<   string UIName = "K_extraHC"; float UIMin = 0.0; float UIMax = 2.0; float UIStep = 0.05;
+> = 0.2;
+// 阵营色额外自发光亮度
+
+float K_fresnel
+<   string UIName = "K_fresnel"; float UIMin = 0.0; float UIMax = 0.5; float UIStep = 0.01;
+> = 0.16;
+// 非金属随光滑度叠加的白色 F0 补偿系数 (f0Boost = K_fresnel * sm，0.04 标准电介质 F0)
+
+float EmissiveMultiplier
+<   string UIName = "EmissiveMultiplier(glow)"; float UIMin = -9.0; float UIMax = 9.0; float UIStep = 0.1;
+> = 0.0;
+// 自发光总乘子；写负数时自动反转读取 1 - spm.a
+
+#define CUSTOM_STYLE_CONST_HOOK
+
+void ModifyStyleConstPS(
+    inout float minRoughness, inout float kDiffuse, inout float kSpecular,
+    inout float kAmbient, inout float kSkybox, inout float kExtraHC, inout float kFresnel, inout float emissiveMultiplier)
+{
+    minRoughness       = MinRoughness;
+    kDiffuse           = K_diffuse;
+    kSpecular          = K_specular;
+    kAmbient           = K_ambient;
+    kSkybox            = K_skybox;
+    kExtraHC           = K_extraHC;
+    kFresnel           = K_fresnel;
+    emissiveMultiplier = EmissiveMultiplier;
+}
 
 #define SPECIAL_SAS_HEADER
 #include "PBRobj.fxh"

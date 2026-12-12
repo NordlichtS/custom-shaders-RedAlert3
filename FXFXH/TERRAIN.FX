@@ -9,7 +9,7 @@
 // ============================================================================
 
 // 编译开关：启用官方半截断 Lambert 顶点氛围光（默认关闭）
-// #define VERTEX_ACCENT_LIGHT
+ #define VERTEX_ACCENT_LIGHT
 
 string DefaultParameterScopeBlock = "material";
 
@@ -336,7 +336,7 @@ static const int RenderingMode_NumOf       = 4;
 struct VSOutputDefault
 {
     float4 Position                      : POSITION;
-    float4 Color_Accent_Blend            : COLOR0;    // RGB: 氛围光/2 (启用 VERTEX_ACCENT_LIGHT 时); A: 顶点 Alpha
+    float4 Color_Accent_Blend            : COLOR0;    // RGB: 氛围光 (启用 VERTEX_ACCENT_LIGHT 时); A: 顶点 Alpha
     float4 BaseTexCoord_BlendWeight      : TEXCOORD0;
     float4 BlendTex1Coord_BlendTex2Coord : TEXCOORD1;
     float4 ShroudCloudUV                 : TEXCOORD2; // XY: 战争迷雾 UV; ZW: 云贴图 UV
@@ -596,7 +596,7 @@ float4 PS_Default(
 
     float3 irradi_color = AmbientLightColor;
 #ifdef VERTEX_ACCENT_LIGHT
-    irradi_color += i.Color_Accent_Blend.rgb  ;
+    irradi_color += i.Color_Accent_Blend.rgb * 0.25 ;
 #endif
     irradi_color *= K_ambient ;
 
@@ -627,7 +627,7 @@ float4 PS_Default(
         samples.z = tex2Dlod(ShadowMapSampler, float4(ShadowMapUV.xy + SM4.zx, 0.0, 0.0)).x;
         samples.w = tex2Dlod(ShadowMapSampler, float4(ShadowMapUV.xy + SM4.zw, 0.0, 0.0)).x;
 
-        float4 sunlightquad = saturate((samples - ShadowMapUV.z) * 512 + 0.25);
+        float4 sunlightquad = saturate((samples - ShadowMapUV.z) * 255 + 0.5);
         float2 bLR = lerp(sunlightquad.xy, sunlightquad.zw, fractionalUV.x);
         float  bUD = lerp(bLR.x, bLR.y, fractionalUV.y);
         sunColor *= bUD;
@@ -666,9 +666,9 @@ float4 PS_Default(
         float  PLtilt = dot(PLL, N);
         if (PLtilt <= 0.0) { continue; }
 
-        float sin2Theta_pl = 0.5 - 0.5 * dot(V, PLL);
-        float f_pl         = sin2Theta_pl * sin2Theta_pl;
-        float fresnel_pl   = lerp(directF0, 1.0, f_pl);
+        //float sin2Theta_pl = 0.5 - 0.5 * dot(V, PLL);
+        //float f_pl         = sin2Theta_pl * sin2Theta_pl;
+        //float fresnel_pl   = lerp(directF0, 1.0, f_pl);
 
         float  plLobe  = saturate(dot(R, PLL) * specOOA - specOOA + 1.0);
         float  plRem   = 1.0 - PLdist;
@@ -676,7 +676,7 @@ float4 PS_Default(
         float3 plAtten = PLcolor * decay;
 
         PLdiffLight += plAtten * PLtilt;
-        PLspecLight += plAtten * ((plLobe * plLobe) * fresnel_pl);
+        PLspecLight += plAtten * (plLobe * plLobe) ;// * fresnel_pl;
     }
 
     float3 PLtotal = (PLdiffLight * diffuseTerm + PLspecLight * specPeak) * K_pointLight;
@@ -920,7 +920,7 @@ float4 PS_Default_M(
         samples.z = tex2Dlod(ShadowMapSampler, float4(ShadowMapUV.xy + SM4.zx, 0.0, 0.0)).x;
         samples.w = tex2Dlod(ShadowMapSampler, float4(ShadowMapUV.xy + SM4.zw, 0.0, 0.0)).x;
 
-        float4 sunlightquad = saturate((samples - ShadowMapUV.z) * 255.0 + 0.25);
+        float4 sunlightquad = saturate((samples - ShadowMapUV.z) * 255.0 + 0.5);
         float2 bLR = lerp(sunlightquad.xy, sunlightquad.zw, fractionalUV.x);
         float  bUD = lerp(bLR.x, bLR.y, fractionalUV.y);
         sunColor *= bUD;
