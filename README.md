@@ -38,25 +38,27 @@ Updated: April 2025, version 3.1.
 
 ## Build
 
-Use `fxc.exe` to compile the shaders. The Red Alert 3 in-game compiler is too old for this workflow, so compile with the legacy Microsoft DirectX SDK version of `fxc.exe` instead.
+Use `FXFXH/compile_and_pack_big.py` for one-click shader compilation and `.big` packaging. The Red Alert 3 in-game compiler is too old for this workflow, so Python 3 and the legacy Microsoft DirectX SDK version of `fxc.exe` are required.
 
 Recommended workflow:
 
-1. Place `fxc.exe` in the same folder as the `.fx` and `.fxh` files, or add it to your PATH.
-2. Open a command prompt in the shader folder.
-3. Run a compile command like:
+1. Place `fxc.exe` in `FXFXH/` alongside the `.fx` and `.fxh` files.
+2. Edit `TARGET_FX_LIST` at the top of `FXFXH/compile_and_pack_big.py` if you want to customize which `.fx` shaders are built.
+3. Double-click `FXFXH/compile_and_pack_big.py`, or run it from a terminal:
 
 ```bat
-fxc.exe /O2 /T fx_2_0 /Fo OutputFileName.fxo SourceFileName.fx
+python FXFXH/compile_and_pack_big.py
 ```
 
-You can also use `FXFXH/compileALL.bat` to batch-compile the shaders in one click.
+(Pass `-y --no-pause` to skip interactive prompts and run non-interactively.)
 
-If you prefer the classic Windows workflow, opening CMD from the folder path bar is still the fastest way to get a shell here.
+What the script does automatically:
 
-For 3ds Max workflow, the uncompiled source is required. I recommend 3ds Max 2023 with the exporter plugin in the `TOOLS` folder.
+- Scans `FXFXH/` for the targets in `TARGET_FX_LIST` and compiles them via `fxc.exe` into `FXFXH/FXO/<name>.fxo`.
+- Packs all `.fxo` and `.scrapeo` files in `FXFXH/FXO/` into `FXFXH/FXO/shadermod_<YYMMDD>.big` (mapped under `shaders\compiled\`).
+- Optionally copies the generated `.big` archive to `Documents\Red Alert 3\Mods\shadermod`.
 
-The game itself should not be used to compile these shaders; its compiler is too outdated for this source style.
+For the 3ds Max workflow, uncompiled source files are required (3ds Max 2023 with the exporter plugin in the `TOOLS` folder is recommended).
 
 ## Main Shader System
 
