@@ -2,6 +2,7 @@
 // objectsPBR.fx - 通用 PBR 变种（开启 ENV_CUSTOM 预过滤天空盒与全局风格常数可调）
 // ============================================================================
 
+#define REAL_PBR_TEXTURE
 #define ENV_CUSTOM
 #define CUSTOM_PS_MATERIAL_HOOK
 

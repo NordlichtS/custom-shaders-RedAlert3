@@ -74,7 +74,7 @@ void ModifyStyleConstPS(
     kAmbient     = 0.5;  // 环境漫反射补光乘子
     kSkybox      = 0.8;  // 天空盒环境镜面反射乘子
     kExtraHC     = 0.4;  // 阵营色额外自发光亮度
-    kFresnel     = 0.3;  // 标准电介质白色 F0 补偿系数
+    kFresnel     = 0.3;  // 菲涅尔F0 补偿系数，也可以用作兼容原版无金属度材质的金属度补偿
     emissiveMultiplier = 0.0; // 自发光总乘子；写负数时自动反转读取 1 - spm.a
 }
 
