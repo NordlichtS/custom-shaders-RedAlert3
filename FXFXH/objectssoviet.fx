@@ -6,7 +6,7 @@
 #define CUSTOM_PS_MATERIAL_HOOK
 
 void ModifyMaterialPS(
-    float4 mainTexUV, float vAlpha, float3 worldPE, float2 vPos, inout float3 N, float3 V, float time,
+    float4 mainTexUV, float vAlpha, float3 worldPE, float2 vPos, inout float3 N, float3 V, float time, float3 realHC,
     inout float3 baseColor, inout float sm, inout float metalness,
     inout float3 extra_glow, inout float3 extra_cavity, inout float extra_alpha)
 {
@@ -25,13 +25,29 @@ void ModifyShadowAlphaPS(float4 mainTexUV, float vAlpha, inout float extra_alpha
 #define CUSTOM_PS_M_HOOK
 
 void ModifyMaterialPS_M(
-    float4 mainTexUV, float vAlpha,
+    float4 mainTexUV, float vAlpha, float3 realHC,
     inout float3 baseColor, inout float3 extra_glow, inout float extra_alpha)
 {
     extra_alpha *= vAlpha;
 }
 
 #endif // _3DSMAX_
+
+#define CUSTOM_STYLE_CONST_HOOK
+
+void ModifyStyleConstPS(
+    inout float minRoughness, inout float kDiffuse, inout float kSpecular,
+    inout float kAmbient, inout float kSkybox, inout float kExtraHC, inout float kFresnel, inout float emissiveMultiplier)
+{
+    minRoughness = 0.2; // spm.r = 1 时的最低感官粗糙度，防止除零
+    kDiffuse     = 1.0;  // 直接光漫反射基准乘子
+    kSpecular    = 0.25; // 直接光高光基准乘子
+    kAmbient     = 0.5;  // 环境漫反射补光乘子
+    kSkybox      = 0.6;  // 天空盒环境镜面反射乘子
+    kExtraHC     = 0.4;  // 阵营色额外自发光亮度
+    kFresnel     = 0.25;  // 标准电介质白色 F0 补偿系数
+    emissiveMultiplier = 0.0; // 自发光总乘子；写负数时自动反转读取 1 - spm.a
+}
 
 #define SPECIAL_SAS_HEADER
 #include "PBRobj.fxh"

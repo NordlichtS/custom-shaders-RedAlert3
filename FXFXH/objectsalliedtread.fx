@@ -2,13 +2,29 @@
 // objectsalliedtread.fx - 履带滚动单位（借用顶点/骨骼 Alpha 驱动主 UV.x 滚动）
 // ============================================================================
 
-#define DYNAMIC_CLOUD_REF
+
 #define CUSTOM_VS_UV_HOOK
 
 void ModifyVertexUVAlpha(inout float4 mainTexUV, inout float vAlpha)
 {
     mainTexUV.x += vAlpha;
     vAlpha       = 1.0;
+}
+
+#define CUSTOM_STYLE_CONST_HOOK
+
+void ModifyStyleConstPS(
+    inout float minRoughness, inout float kDiffuse, inout float kSpecular,
+    inout float kAmbient, inout float kSkybox, inout float kExtraHC, inout float kFresnel, inout float emissiveMultiplier)
+{
+    minRoughness = 0.25; // spm.r = 1 时的最低感官粗糙度，防止除零
+    kDiffuse     = 1.0;  // 直接光漫反射基准乘子
+    kSpecular    = 0.25; // 直接光高光基准乘子
+    kAmbient     = 0.5;  // 环境漫反射补光乘子
+    kSkybox      = 0.6;  // 天空盒环境镜面反射乘子
+    kExtraHC     = 0.0;  // 阵营色额外自发光亮度
+    kFresnel     = 0.2;  // 标准电介质白色 F0 补偿系数
+    emissiveMultiplier = 0.0; // 自发光总乘子；写负数时自动反转读取 1 - spm.a
 }
 
 #define SPECIAL_SAS_HEADER

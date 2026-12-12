@@ -6,6 +6,11 @@
 
 #ifndef _3DSMAX_
 
+#define FORBID_CLIPPING_CONSTANT
+const bool AlphaTestEnable =1 ;
+const bool CullingEnable = 1 ;
+const bool DepthWriteEnable = 1 ;
+
 #define CUSTOM_PS_MATERIAL_HOOK
 #define CUSTOM_SHADOW_ALPHA_HOOK
 
@@ -24,7 +29,7 @@ sampler2D DamagedTextureSampler
 };
 
 void ModifyMaterialPS(
-    float4 mainTexUV, float vAlpha, float3 worldPE, float2 vPos, inout float3 N, float3 V, float time,
+    float4 mainTexUV, float vAlpha, float3 worldPE, float2 vPos, inout float3 N, float3 V, float time, float3 realHC,
     inout float3 baseColor, inout float sm, inout float metalness,
     inout float3 extra_glow, inout float3 extra_cavity, inout float extra_alpha)
 {
@@ -33,7 +38,7 @@ void ModifyMaterialPS(
     extra_alpha  *= dmgtex.a;
     baseColor    *= dmgtex.rgb;
     sm           *= dmgtex.r * dmgtex.g * dmgtex.b;
-    extra_glow.b += (dmgtex.a < 0.375) ? 0.0 : saturate(0.8 - dmgtex.a); //green damage special
+    extra_glow.g += (dmgtex.a < 0.375) ? 0.0 : saturate(0.8 - dmgtex.a); //green damage special
 }
 
 void ModifyShadowAlphaPS(float4 mainTexUV, float vAlpha, inout float extra_alpha)
@@ -46,7 +51,7 @@ void ModifyShadowAlphaPS(float4 mainTexUV, float vAlpha, inout float extra_alpha
 #define CUSTOM_PS_M_HOOK
 
 void ModifyMaterialPS_M(
-    float4 mainTexUV, float vAlpha,
+    float4 mainTexUV, float vAlpha, float3 realHC,
     inout float3 baseColor, inout float3 extra_glow, inout float extra_alpha)
 {
     float4 dmgtex = tex2D(DamagedTextureSampler, mainTexUV.zw);
@@ -56,6 +61,22 @@ void ModifyMaterialPS_M(
 }
 
 #endif // _3DSMAX_
+
+#define CUSTOM_STYLE_CONST_HOOK
+
+void ModifyStyleConstPS(
+    inout float minRoughness, inout float kDiffuse, inout float kSpecular,
+    inout float kAmbient, inout float kSkybox, inout float kExtraHC, inout float kFresnel, inout float emissiveMultiplier)
+{
+    minRoughness = 0.1; // spm.r = 1 时的最低感官粗糙度，防止除零
+    kDiffuse     = 0.9;  // 直接光漫反射基准乘子
+    kSpecular    = 0.2; // 直接光高光基准乘子
+    kAmbient     = 0.4;  // 环境漫反射补光乘子
+    kSkybox      = 0.7;  // 天空盒环境镜面反射乘子
+    kExtraHC     = 0.2;  // 阵营色额外自发光亮度
+    kFresnel     = 0.35;  // 标准电介质白色 F0 补偿系数
+    emissiveMultiplier = 0.0; // 自发光总乘子；写负数时自动反转读取 1 - spm.a
+}
 
 #define SPECIAL_SAS_HEADER
 #include "PBRobj.fxh"
@@ -115,6 +136,7 @@ technique Default
         DestBlend        = D3DBLEND_INVSRCALPHA;
         AlphaFunc        = D3DCMP_GREATEREQUAL;
         AlphaRef         = 96;
+            AlphaTestEnable  = 1;
     }
 }
 

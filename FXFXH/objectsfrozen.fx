@@ -3,10 +3,11 @@
 // ============================================================================
 
 #define FORBID_FACTION_COLOR
+#define DYNAMIC_CLOUD_REF
 #define CUSTOM_PS_MATERIAL_HOOK
 
 void ModifyMaterialPS(
-    float4 mainTexUV, float vAlpha, float3 worldPE, float2 vPos, inout float3 N, float3 V, float time,
+    float4 mainTexUV, float vAlpha, float3 worldPE, float2 vPos, inout float3 N, float3 V, float time, float3 realHC,
     inout float3 baseColor, inout float sm, inout float metalness,
     inout float3 extra_glow, inout float3 extra_cavity, inout float extra_alpha)
 {
@@ -18,34 +19,25 @@ void ModifyMaterialPS(
     flatN         = (flatNV < 0.0) ? -flatN : flatN;
     flatNV        = abs(flatNV);
 
-    // 2x2 查表 Dither：直接把 4 个像素的阈值放在 [0, 1] 的 flatNV 范围内（对应约 0.5~0.75 掠射过渡区，无需拉伸范围）
+    // 2x2 查表 Dither：直接把 4 个像素的阈值放在 [0, 1] 的 flatNV 范围内对应掠射过渡区
     // 2x2 Bayer 空间排布：(0,0)=.x, (1,0)=.y, (0,1)=.z, (1,1)=.w
-    const float4 ditherThresh = float4(0.71875, 0.59375, 0.53125, 0.65625);
+    const float4 ditherThresh = float4(0.9, 0.7, 0.6, 0.8);
     float2 p2        = step(0.25, frac(vPos * 0.5));
-    int    ditherIdx = (int)(p2.x + p2.y * 2.0);
-    N                = (flatNV < ditherThresh[ditherIdx]) ? flatN : N;
-
-    // 取消一切自发光；随主法线 (1 - dot(V, N)) 菲涅尔项强化染蓝；感官粗糙度与金属度均设为 0.25 压暗漫反射
-    float fresnelVN = 1.0 - saturate(dot(V, N));
-    baseColor       = lerp(baseColor, float3(0.12, 0.45, 0.95), saturate(0.20 + 0.80 * fresnelVN));
-    sm              = 0.852; // 对应 perceptualRoughness = lerp(1.0, 0.12, 0.852) ≈ 0.25
-    metalness       = 0.25;
+    int    ditherIdx = floor(p2.x + p2.y * 2);
+    bool isIceShell  = (flatNV < ditherThresh[ditherIdx]) ? 1 : 0;
+    baseColor *= (isIceShell)? float3(0.25,0.5,1) : 1 ;
+    N  = (isIceShell)? flatN : N ;
+    metalness = (isIceShell)? 0.5 : 0.25  ;
+    sm              = 1.0 ; // lowest roughness
     extra_glow      = 0.0;
 }
 
 #ifndef _3DSMAX_
 
-#define CUSTOM_SHADOW_ALPHA_HOOK
-
-void ModifyShadowAlphaPS(float4 mainTexUV, float vAlpha, inout float extra_alpha)
-{
-    extra_alpha *= vAlpha;
-}
-
 #define CUSTOM_PS_M_HOOK
 
 void ModifyMaterialPS_M(
-    float4 mainTexUV, float vAlpha,
+    float4 mainTexUV, float vAlpha, float3 realHC,
     inout float3 baseColor, inout float3 extra_glow, inout float extra_alpha)
 {
     extra_alpha *= vAlpha;
@@ -54,6 +46,22 @@ void ModifyMaterialPS_M(
 }
 
 #endif // _3DSMAX_
+
+#define CUSTOM_STYLE_CONST_HOOK
+
+void ModifyStyleConstPS(
+    inout float minRoughness, inout float kDiffuse, inout float kSpecular,
+    inout float kAmbient, inout float kSkybox, inout float kExtraHC, inout float kFresnel, inout float emissiveMultiplier)
+{
+    minRoughness = 0.15; // spm.r = 1 时的最低感官粗糙度，防止除零
+    kDiffuse     = 0.9;  // 直接光漫反射基准乘子
+    kSpecular    = 0.3; // 直接光高光基准乘子
+    kAmbient     = 0.3;  // 环境漫反射补光乘子
+    kSkybox      = 1.0;  // 天空盒环境镜面反射乘子
+    kExtraHC     = 0.0;  // 阵营色额外自发光亮度
+    kFresnel     = 0.4;  // 标准电介质白色 F0 补偿系数
+    emissiveMultiplier = 0.0; // 自发光总乘子；写负数时自动反转读取 1 - spm.a
+}
 
 #define SPECIAL_SAS_HEADER
 #include "PBRobj.fxh"
@@ -88,16 +96,6 @@ VertexShader VS_Shadow_Array[2] = {
     compile vs_2_0 VS_ShadowMaker_Unified(1),
 };
 
-int SMPSchooserExpr()
-{
-    return (AlphaTestEnable) ? 1 : 0;
-}
-
-PixelShader PS_Shadow_Array[2] = {
-    compile ps_2_0 PS_ShadowMaker_NoAlphaTest(),
-    compile ps_2_0 PS_ShadowMaker_AlphaTest(),
-};
-
 technique Default
 {
     pass p0
@@ -112,7 +110,7 @@ technique Default
         SrcBlend         = D3DBLEND_SRCALPHA;
         DestBlend        = D3DBLEND_INVSRCALPHA;
         AlphaFunc        = D3DCMP_GREATEREQUAL;
-        AlphaRef         = 96;
+        AlphaTestEnable  = 0;
     }
 }
 
@@ -130,7 +128,7 @@ technique Default_M
         SrcBlend         = D3DBLEND_SRCALPHA;
         DestBlend        = D3DBLEND_INVSRCALPHA;
         AlphaFunc        = D3DCMP_GREATEREQUAL;
-        AlphaRef         = 96;
+        AlphaTestEnable  = 0;
     }
 }
 
@@ -139,7 +137,7 @@ technique _CreateShadowMap
     pass p0
     {
         VertexShader     = VS_Shadow_Array[ VSchooserExpr() ];
-        PixelShader      = PS_Shadow_Array[ SMPSchooserExpr() ];
+        PixelShader      = compile ps_2_0 PS_ShadowMaker_NoAlphaTest();
         ZEnable          = 1;
         ZFunc            = D3DCMP_LESSEQUAL;
         ZWriteEnable     = 1;
